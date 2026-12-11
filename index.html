@@ -291,6 +291,9 @@
       font-size: 0.72rem;
       opacity: 0.85;
       margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .gps-dot {
@@ -493,9 +496,11 @@
     const SCRIPT_URL = "GANTI_DENGAN_WEB_APP_URL_APPS_SCRIPT_KAMU";
     const SAVED_NAME_KEY = "eabsen_saved_name";
 
-    // Titik Pusat & Maksimal Radius 500 Meter (Hanya untuk Hadir - Masuk & Hadir - Pulang)
-    const TARGET_LAT = -7.01546986463737;
-    const TARGET_LNG = 107.5366734224738;
+    // Daftar Titik Lokasi (Maksimal Radius 500 Meter untuk Hadir - Masuk & Hadir - Pulang)
+    const LOCATIONS = [
+      { name: "Lokasi 1", lat: -7.01546986463737, lng: 107.5366734224738 },
+      { name: "Lokasi 2", lat: -6.383748, lng: 106.950399 }
+    ];
     const MAX_RADIUS_METERS = 500;
     const NO_RADIUS_STATUSES = ["Izin", "Sakit"];
 
@@ -504,6 +509,7 @@
     let capturedBase64 = "";
     let currentCoords = "Tidak tersedia";
     let rawCoordsText = "GPS Tidak Aktif";
+    let nearestLocationName = "";
     let latestDistance = null;
     let gpsDetected = false;
     let isSubmitting = false;
@@ -536,6 +542,22 @@
       return Math.round(R * c);
     }
 
+    function findNearestLocation(userLat, userLng) {
+      let nearest = null;
+
+      for (const loc of LOCATIONS) {
+        const distance = calculateDistanceMeters(userLat, userLng, loc.lat, loc.lng);
+        if (!nearest || distance < nearest.distance) {
+          nearest = {
+            name: loc.name,
+            distance: distance
+          };
+        }
+      }
+
+      return nearest;
+    }
+
     function evaluateLocationAndSubmitState() {
       const statusVal = getSelectedStatus();
       const exempt = isRadiusExemptStatus(statusVal);
@@ -550,7 +572,7 @@
 
       gpsLabel.textContent = exempt
         ? `Titik Lokasi (${statusVal} - Tanpa Batas Radius)`
-        : `Titik Lokasi (Radius Maks. ${MAX_RADIUS_METERS} Meter)`;
+        : `Titik Lokasi (Radius Maks. ${MAX_RADIUS_METERS}m dari 2 Lokasi)`;
 
       gpsBox.classList.remove("valid", "invalid", "exempt");
       dotEl.classList.remove("active", "error", "exempt");
@@ -561,7 +583,7 @@
         dotEl.classList.add("exempt");
 
         if (gpsDetected && latestDistance !== null) {
-          statusEl.textContent = `ℹ️ Bebas Radius (${latestDistance}m dari titik)`;
+          statusEl.textContent = `ℹ️ Bebas Radius (${nearestLocationName}: ${latestDistance}m)`;
           subEl.textContent = `Status ${statusVal} tidak dibatasi radius ${MAX_RADIUS_METERS}m`;
         } else {
           statusEl.textContent = `ℹ️ Bebas Radius (${statusVal})`;
@@ -573,7 +595,7 @@
         return;
       }
 
-      // Status Hadir - Masuk / Hadir - Pulang: wajib GPS valid & dalam radius <= 500m
+      // Status Hadir - Masuk / Hadir - Pulang: wajib GPS valid & dalam radius <= 500m dari salah satu lokasi
       if (!gpsDetected || latestDistance === null) {
         gpsBox.classList.add("invalid");
         dotEl.classList.add("error");
@@ -585,21 +607,20 @@
       if (latestDistance <= MAX_RADIUS_METERS) {
         gpsBox.classList.add("valid");
         dotEl.classList.add("active");
-        statusEl.textContent = `✅ Dalam Area (${latestDistance}m / maks ${MAX_RADIUS_METERS}m)`;
-        subEl.textContent = `Koordinat tercatat (${rawCoordsText})`;
+        statusEl.textContent = `✅ Dalam Area (${nearestLocationName}: ${latestDistance}m)`;
+        subEl.textContent = `Maks. ${MAX_RADIUS_METERS}m • ${rawCoordsText}`;
         submitBtn.disabled = false;
         submitBtn.textContent = "Kirim Absensi Sekarang";
       } else {
         gpsBox.classList.add("invalid");
         dotEl.classList.add("error");
-        statusEl.textContent = `❌ Di Luar Area (${latestDistance}m dari titik)`;
-        subEl.textContent = `Hadir wajib dalam radius maks. ${MAX_RADIUS_METERS}m`;
+        statusEl.textContent = `❌ Di Luar Area (${nearestLocationName}: ${latestDistance}m)`;
+        subEl.textContent = `Hadir wajib maks. ${MAX_RADIUS_METERS}m dari salah satu lokasi`;
         submitBtn.disabled = true;
         submitBtn.textContent = `Di Luar Radius Absen (${latestDistance}m)`;
       }
     }
 
-    // Pasang listener setiap kali status kehadiran diganti
     document.querySelectorAll('input[name="status"]').forEach((radio) => {
       radio.addEventListener("change", () => {
         document.getElementById("alertBox").style.display = "none";
@@ -629,6 +650,7 @@
 
       gpsDetected = false;
       latestDistance = null;
+      nearestLocationName = "";
       dotEl.classList.remove("active", "error", "exempt");
 
       if (!("geolocation" in navigator)) {
@@ -641,7 +663,7 @@
       }
 
       statusEl.textContent = "Mendeteksi posisi GPS...";
-      subEl.textContent = "Menghitung jarak dari titik absen...";
+      subEl.textContent = "Menghitung jarak ke lokasi terdekat...";
       if (!isRadiusExemptStatus(getSelectedStatus())) {
         submitBtn.disabled = true;
         submitBtn.textContent = "Mengecek Radius Lokasi...";
@@ -654,16 +676,19 @@
           const latStr = userLat.toFixed(6);
           const lngStr = userLng.toFixed(6);
 
+          const nearest = findNearestLocation(userLat, userLng);
           gpsDetected = true;
-          latestDistance = calculateDistanceMeters(userLat, userLng, TARGET_LAT, TARGET_LNG);
-          rawCoordsText = `${latStr}, ${lngStr} (${latestDistance}m)`;
-          currentCoords = `https://maps.google.com/?q=${latStr},${lngStr} (Jarak: ${latestDistance}m)`;
+          latestDistance = nearest.distance;
+          nearestLocationName = nearest.name;
+          rawCoordsText = `${latStr}, ${lngStr} (${nearest.name}: ${nearest.distance}m)`;
+          currentCoords = `https://maps.google.com/?q=${latStr},${lngStr} (${nearest.name}, Jarak: ${nearest.distance}m)`;
 
           evaluateLocationAndSubmitState();
         },
         (err) => {
           gpsDetected = false;
           latestDistance = null;
+          nearestLocationName = "";
           currentCoords = "Tidak tersedia";
           rawCoordsText = "GPS Tidak Aktif";
           statusEl.textContent = err.code === 1 ? "Izin lokasi ditolak" : "Sinyal GPS gagal / mati";
@@ -801,7 +826,7 @@
         }
         if (latestDistance > MAX_RADIUS_METERS) {
           alertBox.className = "alert error";
-          alertBox.textContent = `❌ Lokasi Anda (${latestDistance}m) di luar radius maks. ${MAX_RADIUS_METERS} meter.`;
+          alertBox.textContent = `❌ Lokasi Anda (${latestDistance}m dari ${nearestLocationName}) di luar radius maks. ${MAX_RADIUS_METERS} meter.`;
           alertBox.style.display = "block";
           return;
         }
